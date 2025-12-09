@@ -32,7 +32,8 @@ def train_model():
         'verbose': 100,
         'early_stopping_rounds': 100,
         'task_type': 'CPU', # Use GPU if available, but CPU is safer for compatibility
-        'thread_count': -1
+        'thread_count': -1,
+        'allow_writing_files': False,  # 禁止写入文件
     }
 
     for n_fold, (train_idx, valid_idx) in enumerate(kf.split(train[features], train[target])):
