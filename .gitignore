@@ -18,6 +18,20 @@ dist/
 *.egg-info/
 *.egg
 
+# Data files (too large for git)
+data/*.csv
+!data/sample_submit.csv
+
+# Model files
+data/*.pkl
+
+# CatBoost logs
+catboost_info/
+
+# Analysis scripts
+analyze_data.py
+verify_preprocess.py
+
 # Logs / temp
 *.log
 *.tmp
