@@ -1,1 +1,4 @@
-初始化
+单个表现XGB>LGB>CAT
+predict手动修改使用模型做单个预测
+predict_fuse加权融合
+stack_oof做stacking融合

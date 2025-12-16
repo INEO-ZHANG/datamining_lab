@@ -20,10 +20,10 @@ dist/
 
 # Data files (too large for git)
 data/*.csv
-!data/sample_submit.csv
 
 # Model files
 data/*.pkl
+*.npy
 
 # CatBoost logs
 catboost_info/

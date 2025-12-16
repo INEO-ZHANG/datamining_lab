@@ -22,8 +22,8 @@ def train_model():
     models = []
 
     params = {
-        'iterations': 1000,
-        'learning_rate': 0.05,
+        'iterations': 3200,
+        'learning_rate': 0.03,
         'depth': 7,
         'l2_leaf_reg': 4,
         'loss_function': 'Logloss',

@@ -1,10 +1,16 @@
 import pandas as pd
 import numpy as np
 from sklearn.preprocessing import LabelEncoder
+from sklearn.decomposition import PCA
 import os
 import warnings
 
 warnings.filterwarnings('ignore')
+
+# PCA retention settings
+# Set N_PCA_VARIANCE=None to skip PCA for n-series
+N_PCA_VARIANCE = None
+FIN_PCA_VARIANCE = 0.98
 
 def employmentLength_to_int(s):
     if pd.isnull(s):
@@ -102,7 +108,7 @@ def preprocess():
     data['installment_income_ratio'] = data['installment'] / income_safe
     data['loan_income_ratio'] = data['loanAmnt'] / income_safe
     data['revol_income_ratio'] = data['revolBal'] / income_safe
-
+    
     # Clip ratio extremes at 0.5th/99.5th percentiles to reduce outlier noise (softer)
     ratio_cols = ['installment_income_ratio', 'loan_income_ratio', 'revol_income_ratio']
     for col in ratio_cols:
@@ -115,6 +121,87 @@ def preprocess():
     for col in money_cols:
         if col in data.columns:
             data[f'log_{col}'] = np.log1p(data[col])
+
+    # Basic financial ratios (before encoding)
+    monthly_income = data['annualIncome'] / 12 + 1  # +1 to avoid division by zero
+    data['monthly_debt_burden'] = data['installment'] / monthly_income
+    data['total_debt_income'] = (data['revolBal'] + data['loanAmnt']) / (data['annualIncome'] + 1)
+    data['account_diversity'] = data['openAcc'] / (data['totalAcc'] + 1)
+    data['recent_account_ratio'] = data['openAcc'] / (data['credit_history_years'] + 1)
+    data['credit_line_utilization'] = data['revolBal'] / (data['revolBal'] / (data['revolUtil'] + 0.01) + 1)
+
+    # Risk identification flags (before encoding)
+    print("Creating risk flags...")
+    data['high_dti_flag'] = (data['dti'] > 40).astype(int)
+    data['low_fico_flag'] = (data['fico_average'] < 650).astype(int)
+    data['high_util_flag'] = (data['revolUtil'] > 80).astype(int)
+    data['recent_delinquency'] = (data['delinquency_2years'] > 0).astype(int)
+    data['has_public_record'] = (data['pubRec'] > 0).astype(int)
+    data['has_bankruptcy'] = (data['pubRecBankruptcies'] > 0).astype(int)
+    
+    # Composite risk score
+    data['risk_score'] = (
+        data['high_dti_flag'] + 
+        data['low_fico_flag'] + 
+        data['high_util_flag'] + 
+        data['recent_delinquency'] + 
+        data['has_public_record'] + 
+        data['has_bankruptcy']
+    )
+    
+    # Account health score (0-1 scale)
+    data['account_health_score'] = (
+        (data['fico_average'] / 850) * 0.4 +
+        np.maximum(0, 1 - data['dti'] / 100) * 0.3 +
+        np.maximum(0, 1 - data['revolUtil'] / 100) * 0.3
+    )
+
+    # PCA dimensionality reduction for correlated features
+    print("Applying PCA to reduce dimensionality...")
+    
+    # 1. PCA for n0-n14 series (15 features -> 8-10 components at 95% variance)
+    n_cols = [f'n{i}' for i in range(15)]
+    existing_n_cols = [c for c in n_cols if c in data.columns]
+    if existing_n_cols:
+        # Remove redundant aggregated features before PCA
+        agg_cols_to_drop = ['n_sum', 'n_mean', 'n_std', 'n_max', 'n_min', 'n_median', 'n_nonzero_count', 'n_cv', 'n_missing_count']
+        agg_cols_to_drop = [c for c in agg_cols_to_drop if c in data.columns]
+        if agg_cols_to_drop:
+            print(f"Dropping redundant n-aggregates: {agg_cols_to_drop}")
+            data.drop(columns=agg_cols_to_drop, inplace=True)
+        
+        # Apply PCA to n-series if configured; else keep originals
+        if N_PCA_VARIANCE is not None and N_PCA_VARIANCE < 1.0:
+            print(f"Applying PCA to {len(existing_n_cols)} n-series features...")
+            pca_n = PCA(n_components=N_PCA_VARIANCE, random_state=2023)
+            n_data = data[existing_n_cols].fillna(0)
+            n_pca_transformed = pca_n.fit_transform(n_data)
+            print(f"n-series: {len(existing_n_cols)} -> {n_pca_transformed.shape[1]} components ({int(N_PCA_VARIANCE*100)}% variance)")
+            data.drop(columns=existing_n_cols, inplace=True)
+            for i in range(n_pca_transformed.shape[1]):
+                data[f'n_pca_{i}'] = n_pca_transformed[:, i]
+        else:
+            print("Skipping PCA for n-series (keeping original n0-n14 features)")
+    
+    # 2. PCA for financial ratio features (8 features -> 4-5 components at 90% variance)
+    financial_ratio_cols = [
+        'installment_income_ratio', 'loan_income_ratio', 'revol_income_ratio',
+        'monthly_debt_burden', 'total_debt_income', 'credit_line_utilization',
+        'account_diversity', 'recent_account_ratio'
+    ]
+    financial_ratio_cols = [c for c in financial_ratio_cols if c in data.columns]
+    if len(financial_ratio_cols) > 0:
+        print(f"Applying PCA to {len(financial_ratio_cols)} financial ratio features...")
+        pca_fin = PCA(n_components=FIN_PCA_VARIANCE, random_state=2023)
+        fin_data = data[financial_ratio_cols].fillna(0)  # Fill any NaN with 0
+        fin_pca_transformed = pca_fin.fit_transform(fin_data)
+        
+        print(f"Financial ratios: {len(financial_ratio_cols)} -> {fin_pca_transformed.shape[1]} components ({int(FIN_PCA_VARIANCE*100)}% variance)")
+        
+        # Replace original financial ratio features with PCA components
+        data.drop(columns=financial_ratio_cols, inplace=True)
+        for i in range(fin_pca_transformed.shape[1]):
+            data[f'fin_pca_{i}'] = fin_pca_transformed[:, i]
 
     # Outlier removal on train only (IQR rule, 5.0x) - relaxed threshold to retain more data
     outlier_cols = [
@@ -174,6 +261,8 @@ def preprocess():
         data['subGrade'] = data['subGrade'].fillna(data['subGrade'].median())
     
     cat_cols = ['grade', 'subGrade', 'employmentTitle', 'homeOwnership', 'verificationStatus', 'purpose', 'postCode', 'regionCode', 'initialListStatus', 'applicationType', 'title', 'policyCode']
+    
+    # Interaction features removed to reduce noise
     
     # For high cardinality or numeric-like categoricals, we might just fill NA and keep as is or LabelEncode
     # Here we use LabelEncoder for object types and simple fill for others

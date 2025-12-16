@@ -22,8 +22,8 @@ def train_model():
     models = []
 
     params = {
-        'learning_rate': 0.05,
-        'n_estimators': 1000,
+        'learning_rate': 0.02,
+        'n_estimators': 3200,
         'max_depth': 6,
         'subsample': 0.85,
         'colsample_bytree': 0.85,
